@@ -258,7 +258,7 @@ lain (Cloudflare dll), A record dibuat di sana, bukan di cPanel idwebhost.
 ```bash
 mkdir -p ~/projects && cd ~/projects
 git clone https://github.com/samuelvittorior/docker-ecosystem.git
-git clone https://github.com/samuelvittorior/attendapp.git
+git clone https://github.com/itksgit/attendapp.git
 ls -1   # docker-ecosystem  attendapp
 ```
 
@@ -401,6 +401,33 @@ curl -I https://attd.kovcc.web.id
 curl -I https://dockge.kovcc.web.id
 ```
 
+### Gagal terbit karena DNS belum benar -> retry
+
+Traefik sebenarnya otomatis mencoba ulang, tetapi percobaan berikutnya memakai
+backoff dan bisa lama. Kalau DNS baru diperbaiki, percepat dengan restart:
+
+```bash
+# 1) Pastikan DNS SUDAH benar untuk KEDUA domain (harus keluar IP VPS baru)
+dig +short attd.kovcc.web.id @1.1.1.1
+dig +short dockge.kovcc.web.id @1.1.1.1
+curl -4 ifconfig.me          # bandingkan dengan IP di atas
+
+# 2) Pastikan port 80 sudah mengarah ke Traefik VPS baru
+curl -sI http://attd.kovcc.web.id/ | head -3
+#    harus 308 redirect ke https (Traefik), BUKAN halaman nginx server lama
+
+# 3) Restart Traefik supaya ACME langsung retry
+cd ~/projects/docker-ecosystem/traefik-docker
+docker compose restart traefik
+docker compose logs -f traefik
+```
+
+Tunggu baris log `Certificate obtained` / tidak ada lagi `ERR Unable to obtain`.
+Jangan restart berulang-ulang sebelum DNS benar: Let's Encrypt membatasi
+**5 kegagalan validasi per hostname per jam**. Satu-dua kegagalan aman.
+Kalau `dockge.kovcc.web.id` masih `NXDOMAIN`, perbaiki A record dulu (Name
+harus `dockge`, bukan `dockge.kovcc.web.id`) dan tunggu propagasi.
+
 Menambah aplikasi lain (mis. ITHelper) cukup menambah router + service di
 `dynamic.yml` dengan target alias container aplikasi (`ithelper-nginx:80`),
 lalu pastikan container aplikasi berada di `shared-network`.
@@ -409,18 +436,35 @@ lalu pastikan container aplikasi berada di `shared-network`.
 
 - Port host **5443** diteruskan ke port container 5001.
 - `/var/run/docker.sock` di-mount agar Dockge bisa mengelola container.
-- Folder stack: default `/home/user/projects/stacks` di host -> `/opt/stacks`.
+- Folder stack: default `/home/user/projects/docker-ecosystem` di host **dan** di
+  container (path harus sama; Dockge mewajibkan ini agar path relatif stack
+  benar). Karena `docker-compose.yml` didukung Dockge, semua subfolder stack
+  (`app-laravel-docker`, `db-postgres-docker`, `traefik-docker`, `dockge-docker`,
+  `imon-docker`, `ithelper-docker`) terdeteksi sebagai managed stack: bisa
+  start/stop/restart, buka console per service (`docker compose exec`), dan
+  lihat log (`docker compose logs`).
 - Data user/riwayat: `dockge-docker/data/` (di-gitignore).
+- Dockge tetap berbasis compose: container standalone dan manajemen
+  network/volume/image penuh tidak tersedia (pakai CLI bila perlu).
 
 ```bash
 cd ~/projects/docker-ecosystem/dockge-docker
-mkdir -p data /home/user/projects/stacks
-docker compose up -d
+mkdir -p data
+docker compose up -d --force-recreate   # wajib setelah mengubah path/config
 ```
+
+Setelah container jalan, buka Dockge dan klik **Scan Stacks Folder** bila stack
+belum muncul. Bila repo tidak di `/home/user/projects/docker-ecosystem`, set
+`DOCKGE_STACKS_PATH` ke path absolut repo (harus sama di host dan container)
+lalu `docker compose up -d --force-recreate`.
+
+> **Jangan klik Delete pada stack repo** - Dockge menjalankan `docker compose
+> down` lalu menghapus folder stack secara rekursif. Gunakan **Stop** atau CLI.
+> Jangan pula restart/update stack `dockge-docker` dari UI Dockge sendiri.
 
 Buka `http://IP_VPS:5443` atau `https://dockge.kovcc.web.id`, buat akun admin
 pertama kali. Karena Dockge setara akses root host, pakai password kuat dan
-batasi firewall bila perlu.
+batasi firewall bila perlu. Detail: `dockge-docker/README.md`.
 
 ## Migrasi dari VPS lama (6 GB)
 
@@ -586,7 +630,10 @@ free -h
 | `network shared-network not found` | Network belum dibuat: `docker network create shared-network` lalu `docker compose up -d` ulang. |
 | Traefik 404 untuk domain | `Host(...)` di `dynamic.yml` salah atau typo domain. Cek `docker compose logs traefik`. |
 | Traefik 502 | Target (`attendapp-nginx`, `dockge`) mati atau alias network salah. Cek `docker network inspect shared-network`; pastikan `attendapp-nginx` ada. |
-| Sertifikat tidak terbit (`acme` error) | DNS belum mengarah ke VPS, port 80 tertutup, atau email ACME belum diganti. Cek `dig +short attd.kovcc.web.id` dan `sudo ufw status`. |
+| Sertifikat tidak terbit (`acme` error) | DNS belum mengarah ke VPS, port 80 tertutup, atau email ACME belum diganti. Cek `dig +short attd.kovcc.web.id` & `dig +short dockge.kovcc.web.id` (harus IP VPS baru), lalu `docker compose restart traefik` agar ACME retry. Lihat bagian *Gagal terbit karena DNS belum benar -> retry*. |
+| `NXDOMAIN` untuk `dockge.kovcc.web.id` | A record belum ada/belum propagasi, atau Name di IDwebhost diisi `dockge.kovcc.web.id` (harus `dockge`). Perbaiki, tunggu, cek `dig`, lalu restart Traefik. |
+| Dockge: "This stack is not managed by Dockge" / tidak ada tombol aksi | Pastikan container Dockge sudah di-recreate (`docker inspect dockge` harus menunjukkan mount `/home/user/projects/docker-ecosystem` ke path yang sama), `DOCKGE_STACKS_PATH` menunjuk root repo, lalu klik **Scan Stacks Folder**. Lihat `dockge-docker/README.md`. |
+| Dockge Delete menghapus folder stack | Tombol Delete menjalankan `docker compose down --remove-orphans` lalu `rm -rf` folder stack. Jangan pakai Delete untuk stack yang dikelola git; gunakan Stop atau CLI. |
 | `http://IP_VPS:8101` redirect ke HTTPS / rusak | `APP_FORCE_HTTPS` jangan `true`; biarkan `false` agar jalur http tetap benar. |
 | `403`/`502` setelah recreate | `app` masih booting (entrypoint migrate/optimize). Tunggu, lihat `docker compose logs -f app`. |
 | `mkdir ... Permission denied` | Entrypoint sudah `chown`; bila manual: `sudo chown -R www-data:www-data storage bootstrap/cache` di `~/projects/attendapp`. |

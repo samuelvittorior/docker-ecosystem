@@ -91,6 +91,6 @@ Tidak perlu recreate container: `watch: true` membuat Traefik membaca ulang
 | Gejala | Penyebab / solusi |
 |---|---|
 | `error: unable to obtain ACME certificate` | DNS belum mengarah ke VPS atau port 80 tertutup. Cek `dig +short attd.kovcc.web.id` dan `sudo ufw status`. |
-| Sertifikat tidak terbit setelah DNS benar | Lihat log: `docker compose logs traefik \| grep -i acme`. Pastikan tidak ada nginx/apache di host memakai port 80. |
+| Sertifikat tidak terbit / `ERR Unable to obtain ACME certificate` | Biasanya DNS A record belum mengarah ke IP VPS baru saat Traefik mencoba (dulu `NXDOMAIN` atau masih IP server lama), sehingga `acme.json` menyimpan kegagalan. Perbaiki A record `attd` & `dockge`, tunggu propagasi (`dig +short ... @1.1.1.1`), lalu restart Traefik agar retry: `docker compose restart traefik`. Jika DNS sudah benar, Traefik juga akan retry otomatis. Pastikan port 80 terbuka dan mengarah ke VPS baru. |
 | `404 page not found` | `Host(...)` tidak cocok atau service target tidak ditemukan di `shared-network`. Cek alias container (`docker network inspect shared-network`). |
 | `502 Bad Gateway` | Target (mis. `attendapp-nginx`) mati atau nama alias salah; Traefik sendiri sehat. |

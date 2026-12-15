@@ -91,7 +91,10 @@ docker compose -f "$APP_COMPOSE" logs --tail=40 laravel-nginx 2>&1
 hr "16. Log terakhir: Traefik (40 baris)"
 docker compose -f "$PROXY_COMPOSE" logs --tail=40 traefik 2>&1
 
-hr "17. Log terakhir: Dockge (20 baris, bila ada)"
+hr "17. Dockge: mount folder stacks (Source -> Destination)"
+docker inspect dockge --format '{{range .Mounts}}{{println .Source " -> " .Destination}}{{end}}' 2>/dev/null | grep -E 'docker-ecosystem|/app/data' || true
+
+hr "18. Log terakhir: Dockge (20 baris, bila ada)"
 docker compose -f dockge-docker/docker-compose.yml logs --tail=20 dockge 2>&1 || true
 
 hr "SELESAI"

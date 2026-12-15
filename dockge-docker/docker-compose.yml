@@ -9,7 +9,12 @@ services:
   #
   # CATATAN PORT: Dockge default mendengarkan 5001 HTTP di dalam container.
   # Kita TIDAK memakai 5001 di host, melainkan 5443 sesuai permintaan.
-  # Subdomain HTTPS tetap mengarah ke port internal 5001 lewat shared-network.
+  # CATATAN PENTING:
+  # - Tombol "Delete" di Dockge menjalankan `docker compose down` lalu menghapus
+  #   folder stack secara rekursif. Untuk stack yang dikelola git, JANGAN pakai
+  #   Delete; gunakan Stop atau CLI. Lihat README.
+  # - Jangan restart/update stack dockge-docker dari UI Dockge sendiri (koneksi
+  #   UI akan terputus); lakukan dari SSH.
   # =========================================================================
   dockge:
     image: louislam/dockge:1
@@ -18,15 +23,27 @@ services:
     ports:
       - "${DOCKGE_PORT:-5443}:5001"
     environment:
-      # Folder tempat Dockge menyimpan compose stack yang dikelola dari UI.
-      - DOCKGE_STACKS_DIR=/opt/stacks
+      # PENTING: path di dalam container HARUS SAMA dengan path di host.
+      # Dockge menjalankan docker compose di dalam container, jadi path relatif
+      # stack (mis. ../../attendapp, ./traefik/...) di-resolve dari dalam
+      # container. Kalau host dan container berbeda (mis. host
+      # /home/user/projects/stacks -> container /opt/stacks), Docker daemon di
+      # host akan menulis data ke path yang salah.
+      #
+      # Default diarahkan ke root repo docker-ecosystem. Dockge memindai
+      # subfolder yang berisi compose.yaml / docker-compose.yml, sehingga semua
+      # stack di repo ini (app-laravel-docker, db-postgres-docker, traefik-docker,
+      # dockge-docker, imon-docker, ithelper-docker) dikelola dari UI:
+      # start/stop/restart, console per service, dan log.
+      - DOCKGE_STACKS_DIR=${DOCKGE_STACKS_PATH:-/home/user/projects/docker-ecosystem}
     volumes:
       # Wajib: Dockge mengelola container lewat Docker socket host.
       - /var/run/docker.sock:/var/run/docker.sock
       # Data Dockge (user/password admin, riwayat, setting) - jangan di-commit.
       - ./data:/app/data
-      # Folder stack di host. Default: /home/user/projects/stacks
-      - ${DOCKGE_STACKS_PATH:-/home/user/projects/stacks}:/opt/stacks
+      # Folder stack = path yang sama di host dan container (syarat Dockge).
+      # Default: /home/user/projects/docker-ecosystem
+      - ${DOCKGE_STACKS_PATH:-/home/user/projects/docker-ecosystem}:${DOCKGE_STACKS_PATH:-/home/user/projects/docker-ecosystem}
     networks:
       shared-network:
         aliases:
