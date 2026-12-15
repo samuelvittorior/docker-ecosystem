@@ -12,7 +12,7 @@ set -u
 
 APP_FPM="attendapp-app"
 APP_NGINX="attendapp-nginx"
-PROXY="reverse-proxy"
+PROXY="traefik"
 APP_PATH="${APP_PATH:-../attendapp}"
 LOCAL_PORT="${LOCAL_PORT:-8101}"
 
@@ -20,7 +20,7 @@ hr() { printf '\n=============== %s ===============\n' "$1"; }
 in_app() { docker exec "$APP_FPM" sh -c "$1" 2>&1; }
 
 hr "0. Container yang berjalan"
-docker ps --format '{{.Names}}\t{{.Status}}' | grep -E 'attendapp|redis-shared|postgres-db|reverse-proxy' || echo "(tidak ada)"
+docker ps --format '{{.Names}}\t{{.Status}}' | grep -E 'attendapp|postgres-db|traefik|dockge' || echo "(tidak ada)"
 
 hr "1. *** LOG LARAVEL (paling penting) ***"
 # 400 baris terakhir; bagian PENCARI MASALAH di bawah.
@@ -36,36 +36,28 @@ if docker exec "$APP_FPM" sh -c 'test -f /var/www/html/.env' 2>/dev/null; then
     docker exec "$APP_FPM" sh -c 'echo "di .env aplikasi: $(grep -a "^APP_KEY=" /var/www/html/.env)"' 2>&1
 fi
 
-hr "3. Redis dari container app (host + auth + DB + ping)"
-docker exec "$APP_FPM" sh -c 'php -r "
-\$h = getenv(\"REDIS_HOST\") ?: \"redis-shared\";
-\$p = (int) (getenv(\"REDIS_PORT\") ?: 6379);
-\$a = getenv(\"REDIS_PASSWORD\");
-echo \"  host=\$h port=\$p pass=\" . (\$a && \$a !== \"null\" ? \"ada\" : \"kosong\") . PHP_EOL;
+hr "3. Cache & session (driver file, tanpa Redis)"
+docker exec "$APP_FPM" sh -c 'echo "  CACHE_DRIVER=${CACHE_DRIVER:-<KOSONG>}"; echo "  SESSION_DRIVER=${SESSION_DRIVER:-<KOSONG>}"; ls -ld /var/www/html/storage/framework/cache/data /var/www/html/storage/framework/sessions 2>&1' 2>&1
+
+hr "4. Tulis/uji cache file langsung dari container app"
+docker exec "$APP_FPM" sh -c 'cd /var/www/html && php -r "
 try {
-    \$r = new Redis();
-    \$r->connect(\$h, \$p, 2.0);
-    if (\$a && \$a !== \"null\") { \$r->auth(\$a); }
-    echo \"  PING: \" . \$r->ping() . PHP_EOL;
-    echo \"  keys di DB \" . (\$r->select((int)(getenv(\"REDIS_DB\") ?: 0)) ? \"ok\" : \"gagal\") . PHP_EOL;
-    \$info = \$r->info();
-    echo \"  redis_version: \" . (\$info[\"redis_version\"] ?? \"?\") . PHP_EOL;
+    \$f = storage_path(\"framework/cache/data\") . \"/hc-\" . uniqid();
+    file_put_contents(\$f, \"ok\");
+    echo \"  tulis cache: OK (\" . \$f . \")\" . PHP_EOL;
+    unlink(\$f);
 } catch (Throwable \$e) {
-    echo \"  GAGAL: \" . \$e->getMessage() . PHP_EOL;
+    echo \"  tulis cache: GAGAL -> \" . \$e->getMessage() . PHP_EOL;
 }
 "' 2>&1
 
-hr "4. Redis DI DALAM container redis-shared (server-side)"
-docker exec redis-shared sh -c 'redis-cli -a "$REDIS_PASSWORD" ping' 2>&1 | grep -v Warning || echo "(tidak bisa akses container redis-shared)"
-
 hr "5. Laravel: config efektif yang dilihat aplikasi"
-docker exec "$APP_FPM" sh -c 'cd /var/www/html && php artisan tinker --execute="echo \"app.key     : \" . (config(\"app.key\") ? substr(config(\"app.key\"),0,12) . \"...\" : \"<KOSONG>\") . PHP_EOL; echo \"app.env     : \" . config(\"app.env\") . PHP_EOL; echo \"cache.default: \" . config(\"cache.default\") . PHP_EOL; echo \"session.driver: \" . config(\"session.driver\") . PHP_EOL; echo \"db.default  : \" . config(\"database.default\") . PHP_EOL; echo \"redis.host  : \" . config(\"database.redis.default.host\") . PHP_EOL; echo \"redis.db    : \" . config(\"database.redis.default.database\") . PHP_EOL;" 2>&1' 2>&1 || echo "(tinker gagal)"
+docker exec "$APP_FPM" sh -c 'cd /var/www/html && php artisan tinker --execute="echo \"app.key     : \" . (config(\"app.key\") ? substr(config(\"app.key\"),0,12) . \"...\" : \"<KOSONG>\") . PHP_EOL; echo \"app.env     : \" . config(\"app.env\") . PHP_EOL; echo \"cache.default: \" . config(\"cache.default\") . PHP_EOL; echo \"session.driver: \" . config(\"session.driver\") . PHP_EOL; echo \"db.default  : \" . config(\"database.default\") . PHP_EOL; echo \"db.host     : \" . config(\"database.connections.pgsql.host\") . PHP_EOL;" 2>&1' 2>&1 || echo "(tinker gagal)"
 
-hr "6. Tes boot Laravel + koneksi DB/Redis (tanpa HTTP)"
+hr "6. Tes boot Laravel + koneksi DB/Cache/Session (tanpa HTTP)"
 docker exec "$APP_FPM" sh -c 'cd /var/www/html && php artisan tinker --execute="
 try { \DB::connection()->getPdo(); echo \"DB  : OK\" . PHP_EOL; } catch (Throwable \$e) { echo \"DB  : GAGAL -> \" . \$e->getMessage() . PHP_EOL; }
 try { \Cache::put(\"healthcheck\", 1, 60); echo \"CACHE: OK (\" . var_export(\Cache::get(\"healthcheck\"), true) . \")\" . PHP_EOL; } catch (Throwable \$e) { echo \"CACHE: GAGAL -> \" . \$e->getMessage() . PHP_EOL; }
-try { \Illuminate\Support\Facades\Redis::connection()->ping(); echo \"REDIS: OK\" . PHP_EOL; } catch (Throwable \$e) { echo \"REDIS: GAGAL -> \" . \$e->getMessage() . PHP_EOL; }
 try { \Session::put(\"hc\", 1); echo \"SESSION: OK\" . PHP_EOL; } catch (Throwable \$e) { echo \"SESSION: GAGAL -> \" . \$e->getMessage() . PHP_EOL; }
 "' 2>&1
 
@@ -85,13 +77,10 @@ $keyOk = function ($k) {
     return strlen($k) === 32;
 };
 $envKey  = (string) getenv("APP_KEY");
-$envHost = (string) (getenv("REDIS_HOST") ?: "(kosong)");
-$envPass = (string) getenv("REDIS_PASSWORD");
-$envPass = ($envPass !== "" && $envPass !== "null") ? "ADA" : "KOSONG";
+$envHost = (string) getenv("DB_HOST");
 echo "[env]   APP_KEY valid  : " . ($keyOk($envKey) ? "YA" : "TIDAK -> SEMUA request 500") . PHP_EOL;
 echo "[env]   APP_KEY prefix : " . ($envKey === "" ? "(kosong)" : substr($envKey, 0, 14) . "...") . PHP_EOL;
-echo "[env]   redis.host     : " . $envHost . PHP_EOL;
-echo "[env]   redis.password : " . $envPass . PHP_EOL;
+echo "[env]   db.host        : " . $envHost . PHP_EOL;
 echo "[env]   RUN_OPTIMIZE   : " . ((string) (getenv("RUN_OPTIMIZE") ?: "(kosong)")) . PHP_EOL;
 echo "[env]   RUN_MIGRATIONS : " . ((string) (getenv("RUN_MIGRATIONS") ?: "(kosong)")) . PHP_EOL;
 if (!is_file($f)) {
@@ -101,21 +90,16 @@ if (!is_file($f)) {
 }
 $c     = require $f;
 $cKey  = (string) ($c["app"]["key"] ?? "");
-$cHost = (string) ($c["database"]["redis"]["default"]["host"] ?? "");
-$cPass = (string) ($c["database"]["redis"]["default"]["password"] ?? "");
-$cDb   = (string) ($c["database"]["redis"]["default"]["database"] ?? "");
+$cHost = (string) ($c["database"]["connections"]["pgsql"]["host"] ?? "");
 echo PHP_EOL;
 echo "[cache] umur file      : " . date("Y-m-d H:i:s", (int) filemtime($f)) . PHP_EOL;
 echo "[cache] APP_KEY        : " . ($cKey === "" ? "(kosong)" : substr($cKey, 0, 14) . "...") . PHP_EOL;
-echo "[cache] redis.host     : " . $cHost . PHP_EOL;
-echo "[cache] redis.password : " . ($cPass !== "" ? "ADA" : "KOSONG") . PHP_EOL;
-echo "[cache] redis.db       : " . $cDb . PHP_EOL;
+echo "[cache] db.host        : " . $cHost . PHP_EOL;
 echo "[cache] cache.default  : " . (string) ($c["cache"]["default"] ?? "?") . PHP_EOL;
 echo "[cache] session.driver : " . (string) ($c["session"]["driver"] ?? "?") . PHP_EOL;
 echo "[cache] db.default     : " . (string) ($c["database"]["default"] ?? "?") . PHP_EOL;
 $stale = [];
-if ($cHost !== $envHost) { $stale[] = "redis.host cache=" . $cHost . " != env=" . $envHost; }
-if ($cPass === "" && $envPass === "ADA") { $stale[] = "redis.password cache KOSONG padahal env ADA -> NOAUTH Authentication required"; }
+if ($cHost !== $envHost) { $stale[] = "db.host cache=" . $cHost . " != env=" . $envHost; }
 if ($cKey !== $envKey) { $stale[] = "APP_KEY cache != env -> session/cookie didekripsi dengan kunci lama"; }
 if (!$keyOk($envKey)) { $stale[] = "APP_KEY env tidak valid (butuh base64: 32 byte) -> RuntimeException correct key lengths"; }
 $runOpt = (string) (getenv("RUN_OPTIMIZE") ?: "");
@@ -127,8 +111,8 @@ if ($stale) {
     echo ">>> DIAGNOSA: CACHE BASI / APP_KEY SALAH." . PHP_EOL;
     foreach ($stale as $s) { echo "    - " . $s . PHP_EOL; }
     echo "    Perbaikan:" . PHP_EOL;
-    echo "      1) samakan REDIS_HOST/REDIS_PASSWORD/APP_KEY di app-laravel-docker/.env.docker" . PHP_EOL;
-    echo "         dengan redis-shared-docker/.env.docker lalu rebuild:" . PHP_EOL;
+    echo "      1) samakan DB_HOST/DB_PASSWORD/APP_KEY di app-laravel-docker/.env.docker" . PHP_EOL;
+    echo "         dengan db-postgres-docker/.env.docker lalu rebuild:" . PHP_EOL;
     echo "           docker compose up -d --build --force-recreate app" . PHP_EOL;
     echo "         Entrypoint terbaru otomatis menjalankan optimize:clear SEBELUM config:cache," . PHP_EOL;
     echo "         jadi nilai basi tidak lagi dipakai ulang." . PHP_EOL;
@@ -162,7 +146,7 @@ echo "  Perbaikan: pastikan app-laravel-docker/php/www.conf memuat 'clear_env = 
 echo "  lalu: docker compose up -d --build --force-recreate app  (www.conf di-COPY ke image)."
 if [ -f "$APP_PATH/.env" ]; then
     echo "--- nilai berisiko di attendapp/.env (hanya terpakai bila env container tidak sampai) ---"
-    grep -nE '^(DB_HOST|REDIS_HOST|REDIS_PASSWORD|CACHE_DRIVER|SESSION_DRIVER|APP_ENV)=' "$APP_PATH/.env" 2>&1 || true
+    grep -nE '^(DB_HOST|DB_PASSWORD|CACHE_DRIVER|SESSION_DRIVER|APP_ENV)=' "$APP_PATH/.env" 2>&1 || true
 fi
 
 hr "SELESAI"

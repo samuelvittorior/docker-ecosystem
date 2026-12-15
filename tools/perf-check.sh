@@ -17,7 +17,7 @@
 #   5. Cache produksi Laravel  -> config/route/view cache benar-benar ada?
 #   6. OPcache                 -> kode PHP di-parse ulang tiap request?
 #   7. Setelan PostgreSQL      -> sesuai RAM VPS?
-#   8. Redis                   -> memori & kebijakan eviction
+#   8. Redis                   -> TIDAK DIPAKAI (cache/session = file)
 #
 # Cara membaca hasilnya:
 #   - TTFB kecil (<300 ms) tapi dari laptop terasa lambat -> masalah JARINGAN/
@@ -30,9 +30,8 @@ set -u
 
 APP_PATH="${APP_PATH:-../attendapp}"
 APP_FPM="attendapp-app"
-PROXY="reverse-proxy"
+PROXY="traefik"
 DB="postgres-db"
-REDIS="redis-shared"
 LOCAL_PORT="${LOCAL_PORT:-8101}"
 
 hr() { printf '\n=============== %s ===============\n' "$1"; }
@@ -118,9 +117,9 @@ docker exec "$DB" psql -U postgres -d attendapp -At -c \
   "select round(total_exec_time::numeric,1) || ' ms | calls=' || calls || ' | ' || left(regexp_replace(query, '\\s+', ' ', 'g'), 90)
      from pg_stat_statements order by total_exec_time desc limit 5;" 2>&1 | head -6 || true
 
-hr "8. Redis (memori & eviction)"
-docker exec "$REDIS" sh -c 'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning info memory 2>/dev/null | grep -E "used_memory_human|maxmemory_human|maxmemory_policy"; redis-cli -a "$REDIS_PASSWORD" --no-auth-warning ping' 2>&1 \
-    || echo "(exec gagal: container $REDIS tidak berjalan)"
+hr "8. Cache file Laravel (tanpa Redis)"
+docker exec "$APP_FPM" sh -c 'du -sh /var/www/html/storage/framework/cache/data /var/www/html/storage/framework/sessions 2>/dev/null; echo "file cache: $(find /var/www/html/storage/framework/cache/data -type f 2>/dev/null | wc -l)"' 2>&1 \
+    || echo "(exec gagal)"
 
 hr "9. Ringkasan cepat"
 echo "  RAM   : $(free -m 2>/dev/null | awk '/Mem:/{print $3" MB terpakai dari "$2" MB"}')"

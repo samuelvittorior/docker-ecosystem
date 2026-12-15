@@ -1,0 +1,42 @@
+services:
+  # =========================================================================
+  # Traefik v3 (image resmi, berbasis Alpine) - reverse proxy + SSL otomatis
+  # Menggantikan reverse-proxy-docker (nginx + certbot).
+  #
+  # Port:
+  #   80   -> entrypoint "web"       : redirect ke HTTPS + HTTP-01 ACME challenge
+  #   443  -> entrypoint "websecure" : HTTPS (attd.kovcc.web.id, dockge.kovcc.web.id)
+  #   8101 -> entrypoint "attendapp-http" : akses langsung tanpa domain
+  #           http://IP_PUBLIK:8101 -> attendapp-nginx:80
+  #
+  # Traefik TIDAK memakai docker socket (provider = file) sehingga tidak perlu
+  # akses ke /var/run/docker.sock. Semua routing ada di traefik/dynamic.yml.
+  # =========================================================================
+  traefik:
+    image: traefik:v3.5
+    container_name: traefik
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "8101:8101"
+    volumes:
+      - ./traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+      - ./traefik/dynamic.yml:/etc/traefik/dynamic.yml:ro
+      # Sertifikat Let's Encrypt (acme.json) disimpan di volume bernama agar
+      # tidak hilang saat recreate dan tidak ikut ter-commit ke git.
+      - traefik-letsencrypt:/letsencrypt
+    networks:
+      shared-network:
+        aliases:
+          - traefik
+
+networks:
+  shared-network:
+    external: true
+    name: shared-network
+
+volumes:
+  traefik-letsencrypt:
+    name: traefik-letsencrypt
+    driver: local

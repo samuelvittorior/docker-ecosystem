@@ -42,7 +42,7 @@ $$;
 -- ---------------------------------------------------------------------------
 -- 2) Database aplikasi, dengan role di atas sebagai OWNER.
 --
---    Owner penting di PostgreSQL 15: sejak PG15 hak CREATE pada schema `public`
+--    Owner penting di PostgreSQL 15+ (termasuk 17): sejak PG15 hak CREATE pada
 --    dicabut dari PUBLIC, dan schema `public` dimiliki oleh `pg_database_owner`.
 --    Jadi kalau role adalah owner database, migrasi Laravel (CREATE TABLE)
 --    otomatis diizinkan tanpa GRANT tambahan.

@@ -1,0 +1,41 @@
+# =============================================================================
+# Traefik static configuration
+# - Entrypoint web (80) & websecure (443) untuk domain + SSL otomatis
+# - Entrypoint attendapp-http (8101) untuk akses langsung http://IP_PUBLIK:8101
+# - Provider file: routing ada di /etc/traefik/dynamic.yml (tanpa docker socket)
+# - ACME HTTP-01 via Let's Encrypt (auto issue + auto renew, tanpa cron)
+#
+# GANTI email di bawah dengan email Anda (notifikasi sertifikat dari
+# Let's Encrypt). Email boleh email apa pun yang valid dan rutin dicek.
+# =============================================================================
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+
+entryPoints:
+  web:
+    address: ":80"
+  websecure:
+    address: ":443"
+  attendapp-http:
+    address: ":8101"
+
+providers:
+  file:
+    filename: /etc/traefik/dynamic.yml
+    watch: true
+
+certificatesResolvers:
+  letsencrypt:
+    acme:
+      email: admin@kovcc.web.id
+      storage: /letsencrypt/acme.json
+      httpChallenge:
+        # HTTP-01 WAJIB lewat entrypoint web (port 80). Pastikan port 80
+        # terbuka di UFW/security group dan DNS sudah mengarah ke VPS ini.
+        entryPoint: web
+
+log:
+  level: INFO
+
+accessLog: {}

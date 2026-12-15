@@ -3,12 +3,12 @@ services:
   # PostgreSQL - Database bersama untuk banyak aplikasi
   # =========================================================================
   postgres:
-    image: postgres:15-alpine
+    image: postgres:17-alpine
     container_name: postgres-db
     restart: unless-stopped
     # Shared memory untuk operasi paralel (parallel query, hash join besar).
     # Default Docker hanya 64MB -> query rekap bisa gagal "could not resize
-    # shared memory segment". 256MB cukup untuk PostgreSQL 15 di VPS kecil.
+    # shared memory segment". 256MB cukup untuk PostgreSQL 17 di VPS 2 GB.
     shm_size: 256mb
     env_file:
       - .env.docker

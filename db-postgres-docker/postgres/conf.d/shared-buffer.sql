@@ -1,16 +1,16 @@
 -- =============================================================================
 -- Konfigurasi memori PostgreSQL.
 --
--- PENTING: nilai default di bawah dioptimalkan untuk VPS dengan RAM ~6 GB.
--- Bila VPS Anda lebih kecil (2/4 GB), WAJIB disesuaikan -- kalau tidak,
--- PostgreSQL + PHP-FPM + Redis bisa berebut memori sampai SWAP dan semuanya
--- jadi lambat (ini justru sering jadi penyebab "servernya kerasa lemot").
+-- PENTING: nilai default di bawah dioptimalkan untuk VPS dengan RAM ~2 GB
+-- (shared_buffers 256 MB). Bila VPS Anda lebih besar (4/6 GB), sesuaikan
+-- lewat POSTGRES_TUNING -- kalau tidak, PostgreSQL tidak memakai RAM yang ada
+-- dan query besar jadi lebih lambat.
 --
 -- Cek RAM VPS:  free -h
 -- Lalu sesuaikan SATU baris di db-postgres-docker/.env.docker:
---   POSTGRES_TUNING=small    # VPS 1-2 GB RAM
+--   POSTGRES_TUNING=small    # VPS 1-2 GB RAM  (default di bawah)
 --   POSTGRES_TUNING=medium   # VPS 4 GB RAM
---   POSTGRES_TUNING=large    # VPS 6-8 GB RAM  (default di bawah)
+--   POSTGRES_TUNING=large    # VPS 6-8 GB RAM
 --   POSTGRES_TUNING=custom   # pakai nilai POSTGRES_TUNING_* di .env.docker
 --
 -- Cara ganti:  docker compose down && docker compose up -d   (lihat README)
@@ -25,25 +25,25 @@
 -- Nilai dari environment container. File di docker-entrypoint-initdb.d
 -- dijalankan oleh psql, dan `\getenv` membaca environment variable container
 -- (PostgreSQL 15+). Bila variabel belum diisi, nilainya jadi string kosong
--- sehingga blok pemilihan di bawah jatuh ke profil 'large' (default lama).
+-- sehingga blok pemilihan di bawah jatuh ke profil 'small' (default baru).
 -- Sintaks `:'nama'` adalah interpolasi variabel psql -- nilainya dikutip
 -- otomatis, jadi tidak bisa dipakai untuk SQL injection.
 \getenv tuning POSTGRES_TUNING
 -- Bila POSTGRES_TUNING tidak diisi di environment, \getenv TIDAK mengubah
--- variabel -> pakai fallback 'large' (perilaku lama, aman untuk VPS 6 GB).
+-- variabel -> pakai fallback 'small' (aman untuk VPS 2 GB).
 \if :{?tuning}
 \else
-  \set tuning 'large'
+  \set tuning 'small'
 \endif
 
--- Nilai awal = profil 'large'. Profil lain menimpanya di bawah.
+-- Nilai awal = profil 'small'. Profil lain menimpanya di bawah.
 -- Dengan pola "isi default dulu, timpa bila perlu", variabel yang tidak
 -- tersedia di environment tidak pernah menghasilkan SQL kosong/invalid.
-\set sb  '1536MB'
-\set wm  '32MB'
-\set mwm '256MB'
-\set ecs '4608MB'
-\set mc  '100'
+\set sb  '256MB'
+\set wm  '8MB'
+\set mwm '64MB'
+\set ecs '768MB'
+\set mc  '30'
 
 -- Pilih profil berdasarkan POSTGRES_TUNING (small|medium|large|custom).
 \if :'tuning' = 'small'
@@ -59,7 +59,7 @@
   \set ecs '3072MB'
   \set mc  '50'
 \elif :'tuning' = 'custom'
-  -- Bila salah satu POSTGRES_TUNING_* tidak diisi, nilai default 'large' di
+  -- Bila salah satu POSTGRES_TUNING_* tidak diisi, nilai default 'small' di
   -- atas tetap dipakai (lihat penjelasan \getenv di atas).
   \getenv sb  POSTGRES_TUNING_SHARED_BUFFERS
   \getenv wm  POSTGRES_TUNING_WORK_MEM

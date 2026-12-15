@@ -17,17 +17,13 @@ ItemMonitoring/
 *.env
 !**/.env.docker
 
-# Kunci/cert SSL
-reverse-proxy-docker/nginx/certs/*
-!reverse-proxy-docker/nginx/certs/.gitkeep
+# Data runtime Dockge (berisi kredensial admin & riwayat) - jangan di-commit
+dockge-docker/data/
 
-# Webroot Let's Encrypt: hanya file challenge sementara, jangan di-commit
-reverse-proxy-docker/nginx/certbot/*
-!reverse-proxy-docker/nginx/certbot/.gitkeep
-
-# Hasil tools/enable-https.sh (berisi nama domain Anda, bukan rahasia, tapi
-# spesifik per server). Template-nya tetap di-commit: *.conf.example
-reverse-proxy-docker/nginx/extra/*.conf
+# Sertifikat/acme (disimpan di volume Docker bernama traefik-letsencrypt,
+# bukan di repo; baris ini jaga-jaga bila nanti memakai bind mount)
+traefik-docker/letsencrypt/
+traefik-docker/traefik/acme.json
 
 # Log & data runtime
 app-laravel-docker/storage/logs/*

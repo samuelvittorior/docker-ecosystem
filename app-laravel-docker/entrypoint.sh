@@ -105,15 +105,9 @@ if ! app_key_valid; then
 fi
 
 # -----------------------------------------------------------------------------
-# Tunggu hingga PostgreSQL & Redis siap menerima koneksi.
-# Container app dapat mulai sebelum database/redis siap (tergantung urutan
-# compose up), jadi butuh mekanisme tunggu agar migrate tidak gagal.
-#
-# CATATAN REDIS: pengecekan TIDAK memakai trik bash `echo > /dev/tcp/host/port`
-# karena image ini berbasis Alpine dan /bin/sh = BusyBox ash yang TIDAK
-# mendukung /dev/tcp. Akibatnya pengecekan selalu gagal walau Redis hidup
-# (gejala: "!! Redis belum siap setelah 30 detik"). Dipakai PHP CLI + fsockopen
-# yang pasti tersedia di image ini.
+# Tunggu hingga PostgreSQL siap menerima koneksi.
+# Container app dapat mulai sebelum database siap (tergantung urutan compose
+# up), jadi butuh mekanisme tunggu agar migrate tidak gagal.
 # -----------------------------------------------------------------------------
 echo "==> Menunggu PostgreSQL siap..."
 for i in $(seq 1 60); do
@@ -123,52 +117,6 @@ for i in $(seq 1 60); do
     fi
     if [ "$i" -eq 60 ]; then
         echo "!! PostgreSQL belum siap setelah 60 detik, lanjutkan tetap saja."
-    fi
-    sleep 1
-done
-
-echo "==> Menunggu Redis siap..."
-for i in $(seq 1 30); do
-    # Kode keluar dari pemeriksa di bawah:
-    #   0 = Redis hidup DAN (bila ada password) AUTH berhasil
-    #   1 = belum bisa dihubungi -> tunggu & ulangi
-    #   2 = Redis HIDUP tetapi AUTH DITOLAK (password beda) -> tidak ada
-    #       gunanya mengulang, laporkan sekarang.
-    redis_rc=0
-    php -r '
-        $host = getenv("REDIS_HOST") ?: "redis-shared";
-        $port = (int) (getenv("REDIS_PORT") ?: 6379);
-        $pass = getenv("REDIS_PASSWORD");
-        $fp = @fsockopen($host, $port, $errno, $errstr, 1.0);
-        if (!$fp) { exit(1); }
-        if ($pass && $pass !== "null") {
-            fwrite($fp, "AUTH " . $pass . "\r\n");
-            $line = (string) fgets($fp, 128);
-            fclose($fp);
-            // "-NOAUTH Authentication required" / "-WRONGPASS ..." =
-            // server hidup tapi kredensial kita SALAH.
-            exit(strpos($line, "+OK") === 0 ? 0 : 2);
-        }
-        fclose($fp);
-        exit(0);
-    ' >/dev/null 2>&1 || redis_rc=$?
-
-    if [ "$redis_rc" -eq 0 ]; then
-        echo "==> Redis siap."
-        break
-    fi
-
-    if [ "$redis_rc" -eq 2 ]; then
-        echo "!! Redis HIDUP tetapi AUTH DITOLAK (balasan -NOAUTH/-WRONGPASS)."
-        echo "!! REDIS_PASSWORD di app-laravel-docker/.env.docker TIDAK sama dengan"
-        echo "!! requirepass di redis-shared-docker/.env.docker."
-        echo "!! Laravel akan melempar 'RedisException: NOAUTH Authentication required' -> HTTP 500."
-        break
-    fi
-
-    if [ "$i" -eq 30 ]; then
-        echo "!! Redis (${REDIS_HOST:-redis-shared}:${REDIS_PORT:-6379}) belum siap setelah 30 detik, lanjutkan tetap saja."
-        echo "!! Pastikan compose redis-shared-docker sudah dijalankan lebih dulu."
     fi
     sleep 1
 done
@@ -215,16 +163,16 @@ fi
 #         $items = require $cached; $loadedFromCache = true;
 #     }
 #     if (! isset($loadedFromCache)) { $this->loadConfigurationFiles(...); }
-# Jadi file cache yang BASI = aplikasi memakai nilai lama (host/password Redis,
-# APP_KEY, koneksi DB) walaupun .env.docker sudah diubah.
+# Jadi file cache yang BASI = aplikasi memakai nilai lama (DB host/password,
+# cache/session driver, APP_KEY) walaupun .env.docker sudah diubah.
 #
 # Kenapa file basi bisa bertahan?
 #   * RUN_OPTIMIZE tidak "true" -> cache lama tidak pernah dibangun ulang;
 #   * folder aplikasi di-copy dari komputer lokal. `bootstrap/cache/*.php`
 #     ada di .gitignore aplikasi, jadi `git pull` TIDAK menghapusnya;
 #   * proses pembuat cache gagal/di-skip.
-# Gejala khas: `php artisan tinker` menampilkan redis.host = `redis` (nilai
-# lama) padahal env container = `redis-shared`; error NOAUTH; HTTP 500.
+# Gejala khas: `php artisan tinker` menampilkan host DB/cache lama padahal
+# env container sudah berubah; HTTP 500.
 #
 # `route:cache` pun gagal bila routes-v7.php basi masih bisa dimuat ulang:
 #   TypeError: RouteCacheCommand::buildRouteCacheFile(): Argument #1 ($routes)
@@ -272,9 +220,9 @@ if [ "$RUN_OPTIMIZE" = "true" ]; then
     fi
 
     # ---------------------------------------------------------------------
-    # Uji cepat: laporkan nilai Redis/DB yang BENAR-BENAR dipakai Laravel
-    # (hasil merge .env.docker + config cache), bukan tebakan dari .env.
-    # Bila muncul "Redis: GAGAL" di sini, penyebab HTTP 500 sudah pasti.
+    # Uji cepat: laporkan nilai cache/session/DB yang BENAR-BENAR dipakai
+    # Laravel (hasil merge .env.docker + config cache), bukan tebakan dari .env.
+    # Bila muncul "Database: GAGAL" di sini, penyebab HTTP 500 sudah pasti.
     # ---------------------------------------------------------------------
     if [ -f "$APP_DIR/vendor/autoload.php" ]; then
         cat > /tmp/app-selfcheck.php <<'PHP'
@@ -288,9 +236,7 @@ try {
     exit(0);
 }
 printf(
-    "    config efektif -> redis.host=%s redis.db=%s cache=%s session=%s db=%s\n",
-    config('database.redis.default.host'),
-    config('database.redis.default.database'),
+    "    config efektif -> cache=%s session=%s db=%s\n",
     config('cache.default'),
     config('session.driver'),
     config('database.default')
@@ -300,7 +246,12 @@ $probes = [
     // ("The only supported ciphers are AES-128-CBC and AES-256-CBC with the
     //  correct key lengths") -> inilah penyebab 500 yang sulit dilacak.
     'APP_KEY'  => function () { Illuminate\Support\Facades\Crypt::encryptString('ok'); },
-    'Redis'    => function () { Illuminate\Support\Facades\Redis::connection()->ping(); },
+    'Cache'    => function () {
+        Illuminate\Support\Facades\Cache::put('selfcheck', 'ok', 30);
+        if (Illuminate\Support\Facades\Cache::get('selfcheck') !== 'ok') {
+            throw new RuntimeException('nilai cache tidak terbaca kembali');
+        }
+    },
     'Database' => function () { Illuminate\Support\Facades\DB::connection()->getPdo(); },
 ];
 foreach ($probes as $label => $probe) {

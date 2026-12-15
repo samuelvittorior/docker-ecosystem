@@ -1,6 +1,8 @@
 FROM php:8.2-fpm-alpine
 
 # Install system dependencies
+# Catatan: extension redis SENGAJA tidak dipasang lagi. Cache, session,
+# dan cache rekap memakai driver `file` sehingga container lebih ringan.
 RUN apk add --no-cache \
     $PHPIZE_DEPS \
     freetype-dev \
@@ -25,8 +27,6 @@ RUN apk add --no-cache \
         pgsql \
         zip \
         opcache \
-    && pecl install redis \
-    && docker-php-ext-enable redis \
     && apk del $PHPIZE_DEPS
 
 # Install Composer

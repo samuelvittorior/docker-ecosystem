@@ -1,0 +1,38 @@
+services:
+  # =========================================================================
+  # Dockge - GUI manajemen Docker (pengganti Portainer, lebih hemat RAM)
+  # Image resmi louislam/dockge (basis Alpine/Node).
+  #
+  # Akses:
+  #   1) Langsung:  http://IP_PUBLIK:5443  (port host 5443 -> container 5001)
+  #   2) Subdomain: https://dockge.kovcc.web.id  (SSL otomatis via Traefik)
+  #
+  # CATATAN PORT: Dockge default mendengarkan 5001 HTTP di dalam container.
+  # Kita TIDAK memakai 5001 di host, melainkan 5443 sesuai permintaan.
+  # Subdomain HTTPS tetap mengarah ke port internal 5001 lewat shared-network.
+  # =========================================================================
+  dockge:
+    image: louislam/dockge:1
+    container_name: dockge
+    restart: unless-stopped
+    ports:
+      - "${DOCKGE_PORT:-5443}:5001"
+    environment:
+      # Folder tempat Dockge menyimpan compose stack yang dikelola dari UI.
+      - DOCKGE_STACKS_DIR=/opt/stacks
+    volumes:
+      # Wajib: Dockge mengelola container lewat Docker socket host.
+      - /var/run/docker.sock:/var/run/docker.sock
+      # Data Dockge (user/password admin, riwayat, setting) - jangan di-commit.
+      - ./data:/app/data
+      # Folder stack di host. Default: /home/user/projects/stacks
+      - ${DOCKGE_STACKS_PATH:-/home/user/projects/stacks}:/opt/stacks
+    networks:
+      shared-network:
+        aliases:
+          - dockge
+
+networks:
+  shared-network:
+    external: true
+    name: shared-network

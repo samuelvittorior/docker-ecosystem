@@ -1,0 +1,88 @@
+# =============================================================================
+# Traefik dynamic configuration (provider file)
+#
+# Routing saat ini:
+#   https://attd.kovcc.web.id    -> attendapp-nginx:80  (SSL otomatis)
+#   http://IP_PUBLIK:8101        -> attendapp-nginx:80  (HTTP langsung)
+#   https://dockge.kovcc.web.id  -> dockge:5001         (SSL otomatis)
+#   http://IP_PUBLIK:5443        -> Dockge (port di-publish oleh dockge-docker)
+#
+# Nama host yang dipakai di `url` HARUS alias/nama service di shared-network.
+# =============================================================================
+
+http:
+  routers:
+    # -------------------------------------------------------------------------
+    # AttendApp
+    # -------------------------------------------------------------------------
+    attendapp-web:
+      rule: "Host(`attd.kovcc.web.id`)"
+      entryPoints:
+        - web
+      middlewares:
+        - redirect-https
+      service: attendapp
+
+    attendapp-secure:
+      rule: "Host(`attd.kovcc.web.id`)"
+      entryPoints:
+        - websecure
+      middlewares:
+        - compress
+      service: attendapp
+      tls:
+        certResolver: letsencrypt
+
+    # Jalur langsung tanpa domain: http://IP_PUBLIK:8101
+    # Rule PathPrefix(`/`) pada entrypoint khusus 8101 -> selalu ke AttendApp.
+    attendapp-direct:
+      rule: "PathPrefix(`/`)"
+      entryPoints:
+        - attendapp-http
+      middlewares:
+        - compress
+      service: attendapp
+
+    # -------------------------------------------------------------------------
+    # Dockge (pengganti Portainer)
+    # -------------------------------------------------------------------------
+    dockge-web:
+      rule: "Host(`dockge.kovcc.web.id`)"
+      entryPoints:
+        - web
+      middlewares:
+        - redirect-https
+      service: dockge
+
+    dockge-secure:
+      rule: "Host(`dockge.kovcc.web.id`)"
+      entryPoints:
+        - websecure
+      middlewares:
+        - compress
+      service: dockge
+      tls:
+        certResolver: letsencrypt
+
+  middlewares:
+    redirect-https:
+      redirectScheme:
+        scheme: https
+        permanent: true
+
+    # Kompresi respons di edge (gzip/brotli) supaya aset web ringan.
+    compress:
+      compress: {}
+
+  services:
+    attendapp:
+      loadBalancer:
+        passHostHeader: true
+        servers:
+          - url: "http://attendapp-nginx:80"
+
+    dockge:
+      loadBalancer:
+        passHostHeader: true
+        servers:
+          - url: "http://dockge:5001"

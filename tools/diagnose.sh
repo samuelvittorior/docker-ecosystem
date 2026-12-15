@@ -12,8 +12,8 @@ set -u
 
 APP_PATH="${APP_PATH:-../attendapp}"
 APP_COMPOSE="app-laravel-docker/docker-compose.yml"
-PROXY_COMPOSE="reverse-proxy-docker/docker-compose.yml"
-PROXY_CONTAINER="reverse-proxy"
+PROXY_COMPOSE="traefik-docker/docker-compose.yml"
+PROXY_CONTAINER="traefik"
 APP_NGINX="attendapp-nginx"
 APP_FPM="attendapp-app"
 LOCAL_PORT="${LOCAL_PORT:-8101}"
@@ -26,30 +26,28 @@ docker --version
 docker compose version
 
 hr "1. Status container (semua project yang menyentuh stack ini)"
-docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}' | grep -E 'attendapp|reverse-proxy|postgres|redis|app' || echo "(tidak ada)"
+docker ps -a --format 'table {{.Names}}\t{{.Status}}\t{{.Ports}}' | grep -E 'attendapp|traefik|postgres|dockge|app' || echo "(tidak ada)"
 
-hr "2. Port host yang mendengarkan (80, 443, 5432, 8101)"
-(ss -tlnp 2>/dev/null || netstat -tlnp 2>/dev/null) | grep -E ':80\b|:443\b|:5432\b|:8101\b' || echo "(tidak ada yang listen di port tsb)"
+hr "2. Port host yang mendengarkan (80, 443, 5432, 8101, 5443)"
+(ss -tlnp 2>/dev/null || netstat -tlnp 2>/dev/null) | grep -E ':80\b|:443\b|:5432\b|:8101\b|:5443\b' || echo "(tidak ada yang listen di port tsb)"
 
 hr "3. Anggota network shared-network"
 docker network inspect shared-network --format '{{range .Containers}}{{.Name}}  {{.IPv4Address}}{{"\n"}}{{end}}' 2>/dev/null || echo "network shared-network TIDAK ADA"
 
-hr "4. Compose config yang BENAR-BENAR dipakai reverse proxy"
-docker compose -f "$PROXY_COMPOSE" config 2>&1 | sed -n '1,40p'
+hr "4. Compose config yang BENAR-BENAR dipakai Traefik"
+docker compose -f "$PROXY_COMPOSE" config 2>&1 | sed -n '1,60p'
 
-hr "5. Config nginx yang DIMUAT reverse proxy (aktif saat ini)"
-docker exec "$PROXY_CONTAINER" nginx -T 2>/dev/null | grep -nE 'listen|server_name|proxy_pass|resolver|client_max_body_size' || echo "(gagal: container tidak berjalan / exec gagal)"
+hr "5. Config Traefik yang DIMUAT (static + dynamic)"
+docker exec "$PROXY_CONTAINER" sh -c 'cat /etc/traefik/traefik.yml; echo "--- dynamic.yml ---"; cat /etc/traefik/dynamic.yml' 2>/dev/null || echo "(gagal: container tidak berjalan / exec gagal)"
 
-hr "6. Tes nginx -t di kedua container"
-docker exec "$PROXY_CONTAINER" nginx -t 2>&1 || true
+hr "6. Tes nginx -t di nginx aplikasi"
 docker exec "$APP_NGINX" nginx -t 2>&1 || true
 
-hr "7. DNS: apa attendapp-nginx bisa di-resolve DARI reverse proxy?"
+hr "7. DNS: apa attendapp-nginx bisa di-resolve DARI Traefik?"
 docker exec "$PROXY_CONTAINER" getent hosts "$APP_NGINX" 2>&1 || echo "GAGAL resolve $APP_NGINX"
 docker exec "$PROXY_CONTAINER" getent hosts "$APP_FPM" 2>&1 || echo "GAGAL resolve $APP_FPM"
-docker exec "$PROXY_CONTAINER" getent hosts redis-shared 2>&1 || echo "GAGAL resolve redis-shared"
 
-hr "8. HTTP test DARI reverse proxy -> nginx aplikasi"
+hr "8. HTTP test DARI Traefik -> nginx aplikasi"
 docker exec "$PROXY_CONTAINER" wget -qS -O /dev/null "http://$APP_NGINX/" 2>&1 | head -12 || echo "request gagal"
 
 hr "9. HTTP test DARI nginx aplikasi -> PHP-FPM (via localhost)"
@@ -90,8 +88,11 @@ docker compose -f "$APP_COMPOSE" logs --tail=60 app 2>&1
 hr "15. Log terakhir: nginx aplikasi (40 baris)"
 docker compose -f "$APP_COMPOSE" logs --tail=40 laravel-nginx 2>&1
 
-hr "16. Log terakhir: reverse proxy (40 baris)"
-docker compose -f "$PROXY_COMPOSE" logs --tail=40 reverse-proxy 2>&1
+hr "16. Log terakhir: Traefik (40 baris)"
+docker compose -f "$PROXY_COMPOSE" logs --tail=40 traefik 2>&1
+
+hr "17. Log terakhir: Dockge (20 baris, bila ada)"
+docker compose -f dockge-docker/docker-compose.yml logs --tail=20 dockge 2>&1 || true
 
 hr "SELESAI"
 echo "Tempelkan seluruh output di atas."
